@@ -7,9 +7,9 @@
 #include <math.h>
 #include <time.h>
 
-MYMODCFG(net.fpsmod.teste, FPS Teste, 36.0, VoceMesmo)
+MYMODCFG(net.fpsmod.teste, FPS Teste, 37.0, VoceMesmo)
 
-// v36: com a camera perto (1a pessoa), esconde cabeca e tronco em moto/bicicleta/
+// v37: com a camera perto (1a pessoa), esconde cabeca e tronco em moto/bicicleta/
 // quadri e so a cabeca nos outros veiculos, a pe e nadando
 // e a camera esta perto da cabeca (primeira pessoa). Nao altera arquivos.
 static void Note(const char* msg)
@@ -217,6 +217,14 @@ static void AfastarCorpo(void* ped, void* hier, Matrix* array, int nodes, const 
 
 static bool IsHeliModel(int m);
 
+static bool IsBoatModel(int m)
+{
+    static const int b[] = { 430,446,452,453,454,472,473,484,493,539,595 };
+    for (unsigned i = 0; i < sizeof(b) / sizeof(b[0]); i++)
+        if (b[i] == m) return true;
+    return false;
+}
+
 static void HookOf_Render(void* ped)
 {
     if (ped != FindPlayerPed(-1)) { Render_orig(ped); return; }
@@ -280,8 +288,8 @@ static void HookOf_Render(void* ped)
         low[k] = cam[k] - ((array[le].pos[k] + array[re].pos[k]) * 0.5f - cam[k]);
 
     // guarda tudo antes de mudar qualquer osso
-    // moto/bicicleta: lista inteira. Outros veiculos: so os 4 primeiros (cabeca)
-    const int usar = IsBikeModel(model) ? N : 4;
+    // moto/bicicleta/barco: lista inteira. Outros veiculos: so os 4 primeiros (cabeca)
+    const int usar = (IsBikeModel(model) || IsBoatModel(model)) ? N : 4;
     for (int i = 0; i < N; i++)
     {
         if (i >= usar) { idx[i] = -1; continue; }
@@ -439,7 +447,7 @@ extern "C" void OnModLoad()
     logger->SetTag("FPS Teste");
     uintptr_t lib = aml->GetLib("libGTASA.so");
     void* h = aml->GetLibHandle("libGTASA.so");
-    if (!lib || !h) { Note("v36: libGTASA nao encontrada"); return; }
+    if (!lib || !h) { Note("v37: libGTASA nao encontrada"); return; }
 
     FindPlayerPed     = (FindPlayerPed_t)aml->GetSym(h, "_Z13FindPlayerPedi");
     FindPlayerVehicle = (FindPlayerVehicle_t)aml->GetSym(h, "_Z17FindPlayerVehicleib");
@@ -452,18 +460,18 @@ extern "C" void OnModLoad()
     if (!FindPlayerPed || !FindPlayerVehicle || !GetHier || !GetIndex || !Camera
         || *slot != lib + 0x4a68f5)
     {
-        Note("v36: NAO ativado (funcao ausente ou tabela diferente)");
-        aml->ShowToast(true, "FPS Teste v36: NAO ativado");
+        Note("v37: NAO ativado (funcao ausente ou tabela diferente)");
+        aml->ShowToast(true, "FPS Teste v37: NAO ativado");
         return;
     }
     Render_orig = (Render_t)*slot;
     aml->Unprot((uintptr_t)slot, sizeof(uintptr_t));
     *slot = (uintptr_t)&HookOf_Render;
-    Note("v36 carregado: gancho OK");
+    Note("v37 carregado: gancho OK");
 
     GetStat = (GetStat_t)aml->GetSym(h, "_ZN6CStats12GetStatValueEt");
     if (!GetStat) GetStat = (GetStat_t)aml->GetSym(h, "_ZN6CStats12GetStatValueE6eStats");
-    Note(GetStat ? "v36: gordura e musculo OK" : "v36: gordura e musculo indisponiveis");
+    Note(GetStat ? "v37: gordura e musculo OK" : "v37: gordura e musculo indisponiveis");
 
     uintptr_t* slotProc = (uintptr_t*)(lib + 0x675614);
     if (*slotProc == lib + 0x3cd4d5)
@@ -471,9 +479,9 @@ extern "C" void OnModLoad()
         CamProc_orig = (CamProc_t)*slotProc;
         aml->Unprot((uintptr_t)slotProc, sizeof(uintptr_t));
         *slotProc = (uintptr_t)&HookOf_CamProc;
-        Note("v36: inclinacao do helicoptero OK");
+        Note("v37: inclinacao do helicoptero OK");
     }
-    else Note("v36: inclinacao NAO ativada (entrada diferente)");
+    else Note("v37: inclinacao NAO ativada (entrada diferente)");
 
     // entrada por onde o jogo prende a camera (conferida no log da v23)
     uintptr_t* slotCam = (uintptr_t*)(lib + 0x66ead8);
@@ -485,8 +493,8 @@ extern "C" void OnModLoad()
         char path[512];
         snprintf(path, sizeof(path), "%s/fpsajustes.txt", aml->GetAndroidDataPath());
         LerAjustes(path);
-        Note("v36: ajuste de camera OK");
+        Note("v37: ajuste de camera OK");
     }
-    else Note("v36: ajuste de camera NAO ativado (entrada diferente)");
-    aml->ShowToast(true, "FPS Teste v36: ativado");
+    else Note("v37: ajuste de camera NAO ativado (entrada diferente)");
+    aml->ShowToast(true, "FPS Teste v37: ativado");
 }
