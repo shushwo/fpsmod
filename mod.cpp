@@ -7,9 +7,9 @@
 #include <math.h>
 #include <time.h>
 
-MYMODCFG(net.fpsmod.teste, FPS Teste, 38.0, VoceMesmo)
+MYMODCFG(net.fpsmod.teste, FPS Teste, 39.0, VoceMesmo)
 
-// v38: com a camera perto (1a pessoa), esconde cabeca e tronco em moto/bicicleta/
+// v39: com a camera perto (1a pessoa), esconde cabeca e tronco em moto/bicicleta/
 // quadri e so a cabeca nos outros veiculos, a pe e nadando
 // e a camera esta perto da cabeca (primeira pessoa). Nao altera arquivos.
 static void Note(const char* msg)
@@ -668,12 +668,99 @@ static void HookOf_Attach(void* cam, void* alvo, void* preso, Vec3* pos, Vec3* o
     Attach_orig(cam, alvo, preso, &p, &o, tilt, troca, quem);
 }
 
+// ---- pulo em primeira pessoa ----
+// O script usa a camera do lanca-foguetes (modo 8) e o jogo nao deixa pular nela.
+// So no quadro em que o botao de pulo e apertado, fingimos a camera normal (modo 4).
+typedef void* (*GetPad_t)(int);
+typedef bool (*JumpJustDown_t)(void*);
+typedef bool (*ProcessPed_t)(void*, void*);
+static GetPad_t GetPad;
+static JumpJustDown_t JumpJustDown;
+static ProcessPed_t ProcessPed_orig;
+static uintptr_t gBaseLib = 0;
+static int gLogsPulo = 0;
+
+static bool HookOf_ProcessPed(void* tarefa, void* ped)
+{
+    void* pad = (ped == FindPlayerPed(-1)) ? GetPad(0) : NULL;
+    if (!pad || !JumpJustDown(pad)) return ProcessPed_orig(tarefa, ped);
+
+    // mesmos enderecos que o script le: camera ativa e modo de cada uma (versao 2.00)
+    unsigned ativa = *(uint8_t*)(gBaseLib + 0x951FFF);
+    uint16_t* modo = ativa < 3 ? (uint16_t*)(gBaseLib + 0x952126 + ativa * 0x210) : NULL;
+    if (gLogsPulo < 20)
+    {
+        gLogsPulo++;
+        char b[96];
+        snprintf(b, sizeof(b), "pulo apertado: camera=%u modo=%d", ativa, modo ? *modo : -1);
+        Note(b);
+    }
+    if (!modo || *modo != 8) return ProcessPed_orig(tarefa, ped);
+
+    *modo = 4;
+    bool r = ProcessPed_orig(tarefa, ped);
+    if (*modo == 4) *modo = 8;     // so devolve se o jogo nao trocou de camera
+    return r;
+}
+
+// procura nas tabelas da libGTASA as entradas que apontam para a funcao e troca
+static int TrocarEntradas(uintptr_t alvo, uintptr_t novo)
+{
+    FILE* f = fopen("/proc/self/maps", "r");
+    if (!f) return 0;
+    static uintptr_t ini[16], fim[16];
+    int n = 0;
+    char linha[600];
+    while (n < 16 && fgets(linha, sizeof(linha), f))
+    {
+        unsigned long a, b;
+        char perm[8];
+        if (!strstr(linha, "libGTASA.so")) continue;
+        if (sscanf(linha, "%lx-%lx %7s", &a, &b, perm) != 3) continue;
+        if (perm[0] != 'r' || perm[2] == 'x') continue;   // so areas de dados
+        ini[n] = a; fim[n] = b; n++;
+    }
+    fclose(f);
+
+    int trocas = 0;
+    for (int i = 0; i < n; i++)
+        for (uintptr_t* p = (uintptr_t*)ini[i]; p + 1 <= (uintptr_t*)fim[i]; p++)
+        {
+            if (*p != alvo) continue;
+            aml->Unprot((uintptr_t)p, sizeof(uintptr_t));
+            *p = novo;
+            trocas++;
+        }
+    return trocas;
+}
+
+static void AtivarPulo(void* h, uintptr_t lib)
+{
+    gBaseLib = lib;
+    GetPad = (GetPad_t)aml->GetSym(h, "_ZN4CPad6GetPadEi");
+    JumpJustDown = (JumpJustDown_t)aml->GetSym(h, "_ZN4CPad12JumpJustDownEv");
+    uintptr_t alvo = (uintptr_t)aml->GetSym(h, "_ZN23CTaskSimplePlayerOnFoot10ProcessPedEP4CPed");
+    if (!GetPad || !JumpJustDown || !alvo)
+    {
+        char b[120];
+        snprintf(b, sizeof(b), "v39: pulo NAO ativado (pad=%d pulo=%d tarefa=%d)",
+                 GetPad != NULL, JumpJustDown != NULL, alvo != 0);
+        Note(b);
+        return;
+    }
+    ProcessPed_orig = (ProcessPed_t)alvo;
+    int n = TrocarEntradas(alvo, (uintptr_t)&HookOf_ProcessPed);
+    char b[80];
+    snprintf(b, sizeof(b), n ? "v39: pulo OK (%d entradas)" : "v39: pulo NAO ativado (%d entradas)", n);
+    Note(b);
+}
+
 extern "C" void OnModLoad()
 {
     logger->SetTag("FPS Teste");
     uintptr_t lib = aml->GetLib("libGTASA.so");
     void* h = aml->GetLibHandle("libGTASA.so");
-    if (!lib || !h) { Note("v38: libGTASA nao encontrada"); return; }
+    if (!lib || !h) { Note("v39: libGTASA nao encontrada"); return; }
 
     FindPlayerPed     = (FindPlayerPed_t)aml->GetSym(h, "_Z13FindPlayerPedi");
     FindPlayerVehicle = (FindPlayerVehicle_t)aml->GetSym(h, "_Z17FindPlayerVehicleib");
@@ -686,18 +773,18 @@ extern "C" void OnModLoad()
     if (!FindPlayerPed || !FindPlayerVehicle || !GetHier || !GetIndex || !Camera
         || *slot != lib + 0x4a68f5)
     {
-        Note("v38: NAO ativado (funcao ausente ou tabela diferente)");
-        aml->ShowToast(true, "FPS Teste v38: NAO ativado");
+        Note("v39: NAO ativado (funcao ausente ou tabela diferente)");
+        aml->ShowToast(true, "FPS Teste v39: NAO ativado");
         return;
     }
     Render_orig = (Render_t)*slot;
     aml->Unprot((uintptr_t)slot, sizeof(uintptr_t));
     *slot = (uintptr_t)&HookOf_Render;
-    Note("v38 carregado: gancho OK");
+    Note("v39 carregado: gancho OK");
 
     GetStat = (GetStat_t)aml->GetSym(h, "_ZN6CStats12GetStatValueEt");
     if (!GetStat) GetStat = (GetStat_t)aml->GetSym(h, "_ZN6CStats12GetStatValueE6eStats");
-    Note(GetStat ? "v38: gordura e musculo OK" : "v38: gordura e musculo indisponiveis");
+    Note(GetStat ? "v39: gordura e musculo OK" : "v39: gordura e musculo indisponiveis");
 
     uintptr_t* slotProc = (uintptr_t*)(lib + 0x675614);
     if (*slotProc == lib + 0x3cd4d5)
@@ -705,9 +792,9 @@ extern "C" void OnModLoad()
         CamProc_orig = (CamProc_t)*slotProc;
         aml->Unprot((uintptr_t)slotProc, sizeof(uintptr_t));
         *slotProc = (uintptr_t)&HookOf_CamProc;
-        Note("v38: inclinacao do helicoptero OK");
+        Note("v39: inclinacao do helicoptero OK");
     }
-    else Note("v38: inclinacao NAO ativada (entrada diferente)");
+    else Note("v39: inclinacao NAO ativada (entrada diferente)");
 
     // entrada por onde o jogo prende a camera (conferida no log da v23)
     uintptr_t* slotCam = (uintptr_t*)(lib + 0x66ead8);
@@ -719,8 +806,9 @@ extern "C" void OnModLoad()
         char path[512];
         snprintf(path, sizeof(path), "%s/fpsajustes.txt", aml->GetAndroidDataPath());
         LerAjustes(path);
-        Note("v38: ajuste de camera OK");
+        Note("v39: ajuste de camera OK");
     }
-    else Note("v38: ajuste de camera NAO ativado (entrada diferente)");
-    aml->ShowToast(true, "FPS Teste v38: ativado");
+    else Note("v39: ajuste de camera NAO ativado (entrada diferente)");
+    AtivarPulo(h, lib);
+    aml->ShowToast(true, "FPS Teste v39: ativado");
 }
