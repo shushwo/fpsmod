@@ -7,9 +7,9 @@
 #include <math.h>
 #include <time.h>
 
-MYMODCFG(net.fpsmod.teste, FPS Teste, 35.0, VoceMesmo)
+MYMODCFG(net.fpsmod.teste, FPS Teste, 36.0, VoceMesmo)
 
-// v35: com a camera perto (1a pessoa), esconde cabeca e tronco em moto/bicicleta/
+// v36: com a camera perto (1a pessoa), esconde cabeca e tronco em moto/bicicleta/
 // quadri e so a cabeca nos outros veiculos, a pe e nadando
 // e a camera esta perto da cabeca (primeira pessoa). Nao altera arquivos.
 static void Note(const char* msg)
@@ -39,12 +39,12 @@ struct Ajuste { int modelo; float frente, altura, inclina; };
 static Ajuste gAjustes[64];
 static int gNumAjustes = 0;
 static float gInclinar = 1.0f;      // linha "inclinar N" (0 desliga, 1 total)
-static float gBaixo = 0.5f;         // linha "baixo N": a pe, olhando mais que isso
+static float gBaixo = 2.0f;         // linha "baixo N": a pe, olhando mais que isso
                                     // para baixo a cabeca nao e escondida
 
 // a pe: quanto a camera fica a frente do corpo (metros): base, extra se gordo,
 // extra se musculoso. Linha "ape B G M" no fpsajustes.txt
-static float gApe[3] = { 0.0f, 0.0f, 0.0f };
+static float gApe[3] = { 0.05f, 0.06f, 0.02f };
 
 static const char* PADRAO =
     "# Ajuste da camera em primeira pessoa, um veiculo por linha:\n"
@@ -54,8 +54,9 @@ static const char* PADRAO =
     "# inclinacao: graus (positivo = olha mais para baixo)\n"
     "# Salve o arquivo e volte ao jogo: vale em ate 2 segundos.\n"
     "# A pe: base, extra se gordo, extra se musculoso (metros)\n"
-    "ape 0 0 0\n"
-    "# inclinar N: helicoptero inclina a imagem junto (0 desliga, 1 total)\n"
+    "ape 0.05 0.06 0.02\n"
+    "baixo 2\n"
+    "# inclinar N: helicopteros e avioes inclinam a imagem junto (0 desliga, 1 total)\n"
     "inclinar 1.0\n"
     "# BMX\n"
     "481  0.00  -0.05  8\n"
@@ -82,7 +83,7 @@ static void LerAjustes(const char* caminho)
     }
     char linha[200];
     int n = 0;
-    gApe[0] = gApe[1] = gApe[2] = 0; gInclinar = 1.0f; gBaixo = 0.5f;
+    gApe[0] = 0.05f; gApe[1] = 0.06f; gApe[2] = 0.02f; gInclinar = 1.0f; gBaixo = 2.0f;
     while (n < 64 && fgets(linha, sizeof(linha), f))
     {
         for (char* p = linha; *p; p++)
@@ -334,7 +335,8 @@ static void HookOf_Render(void* ped)
 // camera soma o quanto ele saiu da posicao sentado e parado.
 static bool IsHeliModel(int m)
 {
-    static const int h[] = { 417,425,447,469,487,488,497,548,563 };
+    static const int h[] = { 417,425,447,469,487,488,497,548,563,          // helicopteros
+                             460,476,511,512,513,519,520,553,577,592,593 }; // avioes
     for (unsigned i = 0; i < sizeof(h) / sizeof(h[0]); i++)
         if (h[i] == m) return true;
     return false;
@@ -437,7 +439,7 @@ extern "C" void OnModLoad()
     logger->SetTag("FPS Teste");
     uintptr_t lib = aml->GetLib("libGTASA.so");
     void* h = aml->GetLibHandle("libGTASA.so");
-    if (!lib || !h) { Note("v35: libGTASA nao encontrada"); return; }
+    if (!lib || !h) { Note("v36: libGTASA nao encontrada"); return; }
 
     FindPlayerPed     = (FindPlayerPed_t)aml->GetSym(h, "_Z13FindPlayerPedi");
     FindPlayerVehicle = (FindPlayerVehicle_t)aml->GetSym(h, "_Z17FindPlayerVehicleib");
@@ -450,18 +452,18 @@ extern "C" void OnModLoad()
     if (!FindPlayerPed || !FindPlayerVehicle || !GetHier || !GetIndex || !Camera
         || *slot != lib + 0x4a68f5)
     {
-        Note("v35: NAO ativado (funcao ausente ou tabela diferente)");
-        aml->ShowToast(true, "FPS Teste v35: NAO ativado");
+        Note("v36: NAO ativado (funcao ausente ou tabela diferente)");
+        aml->ShowToast(true, "FPS Teste v36: NAO ativado");
         return;
     }
     Render_orig = (Render_t)*slot;
     aml->Unprot((uintptr_t)slot, sizeof(uintptr_t));
     *slot = (uintptr_t)&HookOf_Render;
-    Note("v35 carregado: gancho OK");
+    Note("v36 carregado: gancho OK");
 
     GetStat = (GetStat_t)aml->GetSym(h, "_ZN6CStats12GetStatValueEt");
     if (!GetStat) GetStat = (GetStat_t)aml->GetSym(h, "_ZN6CStats12GetStatValueE6eStats");
-    Note(GetStat ? "v35: gordura e musculo OK" : "v35: gordura e musculo indisponiveis");
+    Note(GetStat ? "v36: gordura e musculo OK" : "v36: gordura e musculo indisponiveis");
 
     uintptr_t* slotProc = (uintptr_t*)(lib + 0x675614);
     if (*slotProc == lib + 0x3cd4d5)
@@ -469,9 +471,9 @@ extern "C" void OnModLoad()
         CamProc_orig = (CamProc_t)*slotProc;
         aml->Unprot((uintptr_t)slotProc, sizeof(uintptr_t));
         *slotProc = (uintptr_t)&HookOf_CamProc;
-        Note("v35: inclinacao do helicoptero OK");
+        Note("v36: inclinacao do helicoptero OK");
     }
-    else Note("v35: inclinacao NAO ativada (entrada diferente)");
+    else Note("v36: inclinacao NAO ativada (entrada diferente)");
 
     // entrada por onde o jogo prende a camera (conferida no log da v23)
     uintptr_t* slotCam = (uintptr_t*)(lib + 0x66ead8);
@@ -483,8 +485,8 @@ extern "C" void OnModLoad()
         char path[512];
         snprintf(path, sizeof(path), "%s/fpsajustes.txt", aml->GetAndroidDataPath());
         LerAjustes(path);
-        Note("v35: ajuste de camera OK");
+        Note("v36: ajuste de camera OK");
     }
-    else Note("v35: ajuste de camera NAO ativado (entrada diferente)");
-    aml->ShowToast(true, "FPS Teste v35: ativado");
+    else Note("v36: ajuste de camera NAO ativado (entrada diferente)");
+    aml->ShowToast(true, "FPS Teste v36: ativado");
 }
