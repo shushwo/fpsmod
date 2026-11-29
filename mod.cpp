@@ -7,9 +7,9 @@
 #include <math.h>
 #include <time.h>
 
-MYMODCFG(net.fpsmod.teste, FPS Teste, 39.0, VoceMesmo)
+MYMODCFG(net.fpsmod.teste, FPS Teste, 40.0, VoceMesmo)
 
-// v39: com a camera perto (1a pessoa), esconde cabeca e tronco em moto/bicicleta/
+// v40: com a camera perto (1a pessoa), esconde cabeca e tronco em moto/bicicleta/
 // quadri e so a cabeca nos outros veiculos, a pe e nadando
 // e a camera esta perto da cabeca (primeira pessoa). Nao altera arquivos.
 static void Note(const char* msg)
@@ -743,7 +743,7 @@ static void AtivarPulo(void* h, uintptr_t lib)
     if (!GetPad || !JumpJustDown || !alvo)
     {
         char b[120];
-        snprintf(b, sizeof(b), "v39: pulo NAO ativado (pad=%d pulo=%d tarefa=%d)",
+        snprintf(b, sizeof(b), "v40: pulo NAO ativado (pad=%d pulo=%d tarefa=%d)",
                  GetPad != NULL, JumpJustDown != NULL, alvo != 0);
         Note(b);
         return;
@@ -751,8 +751,65 @@ static void AtivarPulo(void* h, uintptr_t lib)
     ProcessPed_orig = (ProcessPed_t)alvo;
     int n = TrocarEntradas(alvo, (uintptr_t)&HookOf_ProcessPed);
     char b[80];
-    snprintf(b, sizeof(b), n ? "v39: pulo OK (%d entradas)" : "v39: pulo NAO ativado (%d entradas)", n);
+    snprintf(b, sizeof(b), n ? "v40: pulo OK (%d entradas)" : "v40: pulo NAO ativado (%d entradas)", n);
     Note(b);
+}
+
+// ---- tiro de dentro dos veiculos em primeira pessoa ----
+// Fora das motos o jogo so atira se a camera estiver "olhando" para um lado. A camera
+// presa do script nunca marca isso, entao marcamos so durante a funcao de tiro.
+typedef void (*DriveBy_t)(void*);
+typedef bool (*Olhar_t)(void*, bool);
+static DriveBy_t DriveBy_orig;
+static Olhar_t OlhaEsq, OlhaDir;
+static int gLogsTiro = 0, gUltimoBotao = -1;
+
+static void HookOf_DriveBy(void* veh)
+{
+    void* pad = GetPad(0);
+    if (!pad || veh != FindPlayerVehicle(-1, false) || time(NULL) - gCamPresa > 1)
+    {
+        DriveBy_orig(veh);
+        return;
+    }
+    // TheCamera: +0x57 camera ativa, cada uma com 0x210 bytes (libGTASA 2.00)
+    unsigned ativa = (uint8_t)Camera[0x57];
+    if (ativa > 2) { DriveBy_orig(veh); return; }
+    char* cam = Camera + ativa * 0x210;
+    uint8_t* esq = (uint8_t*)(cam + 0x178);
+    uint8_t* dir = (uint8_t*)(cam + 0x179);
+    bool e = OlhaEsq(pad, true), d = OlhaDir(pad, true);
+
+    if ((e * 2 + d) != gUltimoBotao && gLogsTiro < 60)
+    {
+        gUltimoBotao = e * 2 + d; gLogsTiro++;
+        char b[120];
+        snprintf(b, sizeof(b), "tiro: modelo=%d esq=%d dir=%d modo=%d",
+                 *(uint16_t*)((char*)veh + 0x26), e, d, *(uint16_t*)(cam + 0x17e));
+        Note(b);
+    }
+
+    uint8_t antesE = *esq, antesD = *dir;
+    *esq = e; *dir = d;
+    DriveBy_orig(veh);
+    *esq = antesE; *dir = antesD;
+}
+
+static void AtivarTiro(void* h, uintptr_t lib)
+{
+    OlhaEsq = (Olhar_t)aml->GetSym(h, "_ZN4CPad11GetLookLeftEb");
+    OlhaDir = (Olhar_t)aml->GetSym(h, "_ZN4CPad12GetLookRightEb");
+    // entrada por onde carros, motos e barcos chamam o tiro (conferida na libGTASA)
+    uintptr_t* slot = (uintptr_t*)(lib + 0x674b30);
+    if (!GetPad || !OlhaEsq || !OlhaDir || *slot != lib + 0x5e2659)
+    {
+        Note("v40: tiro NAO ativado (funcao ausente ou entrada diferente)");
+        return;
+    }
+    DriveBy_orig = (DriveBy_t)*slot;
+    aml->Unprot((uintptr_t)slot, sizeof(uintptr_t));
+    *slot = (uintptr_t)&HookOf_DriveBy;
+    Note("v40: tiro dos veiculos OK");
 }
 
 extern "C" void OnModLoad()
@@ -760,7 +817,7 @@ extern "C" void OnModLoad()
     logger->SetTag("FPS Teste");
     uintptr_t lib = aml->GetLib("libGTASA.so");
     void* h = aml->GetLibHandle("libGTASA.so");
-    if (!lib || !h) { Note("v39: libGTASA nao encontrada"); return; }
+    if (!lib || !h) { Note("v40: libGTASA nao encontrada"); return; }
 
     FindPlayerPed     = (FindPlayerPed_t)aml->GetSym(h, "_Z13FindPlayerPedi");
     FindPlayerVehicle = (FindPlayerVehicle_t)aml->GetSym(h, "_Z17FindPlayerVehicleib");
@@ -773,18 +830,18 @@ extern "C" void OnModLoad()
     if (!FindPlayerPed || !FindPlayerVehicle || !GetHier || !GetIndex || !Camera
         || *slot != lib + 0x4a68f5)
     {
-        Note("v39: NAO ativado (funcao ausente ou tabela diferente)");
-        aml->ShowToast(true, "FPS Teste v39: NAO ativado");
+        Note("v40: NAO ativado (funcao ausente ou tabela diferente)");
+        aml->ShowToast(true, "FPS Teste v40: NAO ativado");
         return;
     }
     Render_orig = (Render_t)*slot;
     aml->Unprot((uintptr_t)slot, sizeof(uintptr_t));
     *slot = (uintptr_t)&HookOf_Render;
-    Note("v39 carregado: gancho OK");
+    Note("v40 carregado: gancho OK");
 
     GetStat = (GetStat_t)aml->GetSym(h, "_ZN6CStats12GetStatValueEt");
     if (!GetStat) GetStat = (GetStat_t)aml->GetSym(h, "_ZN6CStats12GetStatValueE6eStats");
-    Note(GetStat ? "v39: gordura e musculo OK" : "v39: gordura e musculo indisponiveis");
+    Note(GetStat ? "v40: gordura e musculo OK" : "v40: gordura e musculo indisponiveis");
 
     uintptr_t* slotProc = (uintptr_t*)(lib + 0x675614);
     if (*slotProc == lib + 0x3cd4d5)
@@ -792,9 +849,9 @@ extern "C" void OnModLoad()
         CamProc_orig = (CamProc_t)*slotProc;
         aml->Unprot((uintptr_t)slotProc, sizeof(uintptr_t));
         *slotProc = (uintptr_t)&HookOf_CamProc;
-        Note("v39: inclinacao do helicoptero OK");
+        Note("v40: inclinacao do helicoptero OK");
     }
-    else Note("v39: inclinacao NAO ativada (entrada diferente)");
+    else Note("v40: inclinacao NAO ativada (entrada diferente)");
 
     // entrada por onde o jogo prende a camera (conferida no log da v23)
     uintptr_t* slotCam = (uintptr_t*)(lib + 0x66ead8);
@@ -806,9 +863,10 @@ extern "C" void OnModLoad()
         char path[512];
         snprintf(path, sizeof(path), "%s/fpsajustes.txt", aml->GetAndroidDataPath());
         LerAjustes(path);
-        Note("v39: ajuste de camera OK");
+        Note("v40: ajuste de camera OK");
     }
-    else Note("v39: ajuste de camera NAO ativado (entrada diferente)");
+    else Note("v40: ajuste de camera NAO ativado (entrada diferente)");
     AtivarPulo(h, lib);
-    aml->ShowToast(true, "FPS Teste v39: ativado");
+    AtivarTiro(h, lib);
+    aml->ShowToast(true, "FPS Teste v40: ativado");
 }
