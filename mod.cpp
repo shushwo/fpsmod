@@ -7,9 +7,9 @@
 #include <math.h>
 #include <time.h>
 
-MYMODCFG(net.fpsmod.teste, FPS Teste, 37.0, VoceMesmo)
+MYMODCFG(net.fpsmod.teste, FPS Teste, 38.0, VoceMesmo)
 
-// v37: com a camera perto (1a pessoa), esconde cabeca e tronco em moto/bicicleta/
+// v38: com a camera perto (1a pessoa), esconde cabeca e tronco em moto/bicicleta/
 // quadri e so a cabeca nos outros veiculos, a pe e nadando
 // e a camera esta perto da cabeca (primeira pessoa). Nao altera arquivos.
 static void Note(const char* msg)
@@ -36,7 +36,7 @@ static char*               Camera;
 // ---- ajuste da camera por veiculo (arquivo fpsajustes.txt) ----
 struct Vec3 { float x, y, z; };
 struct Ajuste { int modelo; float frente, altura, inclina; };
-static Ajuste gAjustes[64];
+static Ajuste gAjustes[300];
 static int gNumAjustes = 0;
 static float gInclinar = 1.0f;      // linha "inclinar N" (0 desliga, 1 total)
 static float gBaixo = 2.0f;         // linha "baixo N": a pe, olhando mais que isso
@@ -46,28 +46,254 @@ static float gBaixo = 2.0f;         // linha "baixo N": a pe, olhando mais que i
 // extra se musculoso. Linha "ape B G M" no fpsajustes.txt
 static float gApe[3] = { 0.05f, 0.06f, 0.02f };
 
-static const char* PADRAO =
-    "# Ajuste da camera em primeira pessoa, um veiculo por linha:\n"
-    "# modelo  frente  altura  inclinacao\n"
-    "# frente: metros (positivo = mais para a frente, negativo = para tras)\n"
-    "# altura: metros (positivo = mais alta, negativo = mais baixa)\n"
-    "# inclinacao: graus (positivo = olha mais para baixo)\n"
-    "# Salve o arquivo e volte ao jogo: vale em ate 2 segundos.\n"
-    "# A pe: base, extra se gordo, extra se musculoso (metros)\n"
-    "ape 0.05 0.06 0.02\n"
-    "baixo 2\n"
-    "# inclinar N: helicopteros e avioes inclinam a imagem junto (0 desliga, 1 total)\n"
-    "inclinar 1.0\n"
-    "# BMX\n"
-    "481  0.00  -0.05  8\n"
-    "# Bike\n"
-    "509  0.00  -0.05  8\n"
-    "# Mountain Bike\n"
-    "510  0.00  -0.05  8\n"
-    "# Freeway\n"
-    "463  0.10   0.08  0\n"
-    "# Sanchez\n"
-    "468  0.10   0.00  0\n";
+static const char* PADRAO = R"TXT(# FIRST PERSON CAMERA SETTINGS (file name must be: fpsajustes.txt)
+#
+# One vehicle per line:   number  forward  height  tilt
+#   forward: meters (positive = camera forward, negative = backward)
+#   height:  meters (positive = higher, negative = lower)
+#   tilt:    degrees (positive = look down, negative = look up)
+# Limits: forward and height -1.00 to 1.00, tilt -45 to 45.
+# Save the file and go back to the game: changes apply within 2 seconds.
+# Lines starting with # are ignored. Only the first line of each number counts.
+
+# ===== GENERAL =====
+# On foot, how far the camera sits ahead of the body (meters): base, extra if fat, extra if muscular
+ape 0.05 0.06 0.02
+# On foot, keep the head hidden when looking down (2 = always hidden)
+baixo 2
+# Helicopters and planes roll the view (0 = off, 1.0 = full)
+inclinar 1.0
+
+# ===== CARS AND TRUCKS =====
+445   0.00   0.00  0     # Admiral
+602   0.00   0.00  0     # Alpha
+416  -0.05   0.10  0     # Ambulance
+485   0.00   0.00  0     # Baggage
+568   0.00   0.00  0     # Bandito
+429   0.00   0.00  0     # Banshee
+433   0.00   0.00  0     # Barracks
+499   0.00   0.00  0     # Benson
+459   0.00   0.00  0     # Berkley's RC Van
+424   0.00   0.00  0     # BF Injection
+536   0.00   0.00  0     # Blade
+496   0.00   0.00  0     # Blista Compact
+504   0.00   0.00  0     # Bloodring Banger
+422   0.00   0.00  0     # Bobcat
+498   0.00   0.00  0     # Boxville
+609   0.00   0.00  0     # Boxville Mission
+401   0.00   0.00  0     # Bravura
+575   0.00   0.10  2     # Broadway
+518   0.00   0.00  0     # Buccaneer
+402   0.00   0.00  0     # Buffalo
+541   0.00   0.00  0     # Bullet
+482   0.00   0.00  0     # Burrito
+431  -0.08   0.20  2     # Bus
+438   0.00   0.10  0     # Cabbie
+457   0.00   0.00  0     # Caddy
+527   0.00   0.00  0     # Cadrona
+483   0.00   0.00  0     # Camper
+524   0.00   0.00  0     # Cement Truck
+415   0.00   0.00  0     # Cheetah
+542   0.00   0.00  0     # Clover
+589   0.00   0.00  0     # Club
+437   0.00   0.00  0     # Coach
+532   0.00   0.00  0     # Combine Harvester
+480   0.00   0.00  0     # Comet
+578   0.00   0.00  0     # DFT-30
+486   0.00   0.00  0     # Dozer
+406   0.00   0.00  0     # Dumper
+573   0.00   0.00  0     # Dune
+507  -0.15   0.15  0     # Elegant
+562   0.00   0.00  0     # Elegy
+585   0.00   0.00  0     # Emperor
+427   0.00   0.00  0     # Enforcer
+419   0.00   0.00  0     # Esperanto
+587   0.00   0.00  0     # Euros
+490  -0.10   0.10  0     # FBI Rancher
+528   0.05   0.09  0     # FBI Truck
+533   0.00   0.00  0     # Feltzer
+407  -0.30  -0.12  0     # Fire Truck
+544   0.00  -0.08  0     # Fire Truck Ladder
+565   0.00   0.00  0     # Flash
+455   0.00   0.00  0     # Flatbed
+530   0.00   0.00  0     # Forklift
+526   0.00   0.00  0     # Fortune
+466   0.00   0.00  0     # Glendale
+604   0.00   0.00  0     # Glendale Damaged
+492   0.00   0.00  0     # Greenwood
+474   0.00   0.09  2     # Hermes
+588   0.00   0.00  0     # Hotdog
+434   0.00   0.10  2     # Hotknife
+494   0.00   0.15  0     # Hotring Racer
+503   0.00   0.15  0     # Hotring Racer 2
+502   0.00   0.15  0     # Hotring Racer 3
+579   0.00   0.00  0     # Huntley
+545   0.00   0.06  2     # Hustler
+411   0.00   0.00  0     # Infernus
+546   0.00   0.00  0     # Intruder
+559   0.00   0.00  0     # Jester
+508   0.00   0.00  0     # Journey
+571  -0.50   0.00  0     # Kart
+400   0.00   0.00  0     # Landstalker
+403   0.00   0.00  0     # Linerunner
+517   0.00   0.00  0     # Majestic
+410   0.00   0.00  0     # Manana
+551   0.00   0.00  0     # Merit
+500   0.00   0.00  0     # Mesa
+444  -0.15   0.15  0     # Monster
+556  -0.15   0.15  0     # Monster 2
+557  -0.15   0.15  0     # Monster 3
+418   0.00   0.00  0     # Moonbeam
+572  -0.07  -0.02  2     # Mower
+423   0.00   0.00  0     # Mr. Whoopee
+414   0.00   0.00  0     # Mule
+516   0.00   0.00  0     # Nebula
+582   0.00   0.00  0     # Newsvan
+467   0.00   0.00  0     # Oceanic
+443   0.00   0.00  0     # Packer
+470   0.00   0.00  0     # Patriot
+404   0.00   0.00  0     # Perennial
+603   0.00   0.00  0     # Phoenix
+600   0.00   0.00  0     # Picador
+596   0.00   0.00  0     # Police LS
+598   0.00   0.00  0     # Police LV
+599   0.00   0.00  0     # Police Ranger
+597   0.00   0.00  0     # Police SF
+413   0.00   0.00  0     # Pony
+426   0.00   0.00  0     # Premier
+436   0.00   0.00  0     # Previon
+547   0.00   0.00  0     # Primo
+489   0.00   0.00  0     # Rancher
+505   0.00   0.00  0     # Rancher Lure
+479   0.00   0.00  0     # Regina
+534   0.00   0.00  0     # Remington
+432   0.00   0.00  0     # Rhino
+515   0.00   0.00  0     # Roadtrain
+442   0.00   0.00  0     # Romero
+440   0.00   0.00  0     # Rumpo
+601   1.00   0.00  0     # S.W.A.T.
+475   0.00   0.00  0     # Sabre
+543   0.00   0.00  0     # Sadler
+605   0.00   0.00  0     # Sadler Damaged
+495  -0.17   0.10  0     # Sandking
+567   0.00   0.00  0     # Savanna
+428   0.00   0.00  0     # Securicar
+405   0.00   0.00  0     # Sentinel
+535   0.00   0.00  0     # Slamvan
+458   0.00   0.00  0     # Solair
+580   0.00   0.00  0     # Stafford
+439   0.00   0.00  0     # Stallion
+561   0.00   0.00  0     # Stratum
+409   0.00   0.00  0     # Stretch
+560   0.00   0.00  0     # Sultan
+550   0.00   0.00  0     # Sunrise
+506   0.00   0.00  0     # Super GT
+574   0.00   0.00  0     # Sweeper
+566   0.00   0.00  0     # Tahoma
+549   0.00   0.00  0     # Tampa
+514   0.00   0.09  2     # Tanker
+420   0.00   0.00  0     # Taxi
+576   0.00   0.00  0     # Tornado
+525   0.00   0.00  0     # Towtruck
+531   0.00   0.00  0     # Tractor
+408   0.00   0.00  0     # Trashmaster
+583   0.00   0.00  0     # Tug
+451   0.00   0.00  0     # Turismo
+558   0.00   0.00  0     # Uranus
+552   0.00   0.00  0     # Utility Van
+540   0.00   0.00  0     # Vincent
+491   0.00   0.00  0     # Virgo
+412   0.00   0.00  0     # Voodoo
+478   0.00   0.00  0     # Walton
+421   0.00   0.00  0     # Washington
+529   0.00   0.00  0     # Willard
+555   0.00   0.00  0     # Windsor
+456   0.00   0.00  0     # Yankee
+554   0.00   0.00  0     # Yosemite
+477   0.00   0.00  0     # ZR-350
+
+# ===== MOTORCYCLES AND QUAD =====
+581   0.00   0.00  0     # BF-400
+462   0.00   0.00  0     # Faggio
+521   0.00   0.00  0     # FCR-900
+463   0.10   0.13  -2    # Freeway
+523   0.00   0.00  0     # HPV1000
+522   0.00   0.00  0     # NRG-500
+461   0.00   0.00  0     # PCJ-600
+448   0.00   0.00  0     # Pizzaboy
+471   0.00   0.00  0     # Quadbike
+468   0.10   0.00  0     # Sanchez
+586   0.00   0.00  0     # Wayfarer
+
+# ===== BICYCLES =====
+509   0.00  -0.05  8     # Bike
+481  -0.10  -0.20  -8    # BMX
+510  -0.20  -0.05  4     # Mountain Bike
+
+# ===== BOATS =====
+472   0.17  -0.27  3     # Coastguard
+473   0.20  -0.27  3     # Dinghy
+493  -0.40   0.40  6     # Jetmax
+595  -0.20   0.15  4     # Launch
+484   0.10  -0.20  5     # Marquis
+430  -0.10   0.08  6     # Predator
+453  -0.10  -0.10  -2    # Reefer
+452  -0.25   0.15  2     # Speeder
+446  -0.30   0.28  5     # Squalo
+454  -0.35   0.35  5     # Tropic
+539  -0.20   0.00  0     # Vortex
+
+# ===== HELICOPTERS =====
+548  -0.10   0.20  3     # Cargobob
+425  -0.20   0.10  3     # Hunter
+417  -0.30   0.25  6     # Leviathan
+487  -0.20   0.10  3     # Maverick
+488   0.00   0.00  0     # News Chopper
+497  -0.20   0.10  3     # Police Maverick
+563  -0.30   0.35  3     # Raindance
+447  -0.20   0.10  6     # Seasparrow
+469   0.00   0.00  0     # Sparrow
+
+# ===== PLANES =====
+592   0.00   0.00  0     # Andromada
+577   0.00   0.00  0     # AT-400
+511   0.00   0.00  0     # Beagle
+512  -0.13   0.16  6     # Cropduster
+593   0.00   0.00  0     # Dodo
+520  -0.20   0.00  0     # Hydra
+553  -0.10   0.10  3     # Nevada
+476  -0.20   0.20  5     # Rustler
+519  -0.25   0.10  0     # Shamal
+460   0.00   0.00  0     # Skimmer
+513  -0.20   0.09  4     # Stuntplane
+
+# ===== RC VEHICLES =====
+441   0.00   0.00  0     # RC Bandit
+464   0.00   0.00  0     # RC Baron
+594   0.00   0.00  0     # RC Cam
+501   0.00   0.00  0     # RC Goblin
+465   0.00   0.00  0     # RC Raider
+564   0.00   0.00  0     # RC Tiger
+
+# ===== TRAINS =====
+590   0.00   0.00  0     # Box Freight
+537   0.00   0.00  0     # Freight
+569   0.00   0.00  0     # Freight Train Flatbed
+538   0.00   0.00  0     # Streak
+570   0.00   0.00  0     # Streak Train Trailer
+449   0.00   0.00  0     # Tram
+
+# ===== TRAILERS =====
+606   0.00   0.00  0     # Baggage Trailer (covered)
+607   0.00   0.00  0     # Baggage Trailer (uncovered)
+610   0.00   0.00  0     # Farm Trailer
+611   0.00   0.00  0     # Street Clean Trailer
+608   0.00   0.00  0     # Trailer (Stairs)
+584   0.00   0.00  0     # Trailer (Tanker Commando)
+435   0.00   0.00  0     # Trailer 1
+450   0.00   0.00  0     # Trailer 2
+591   0.00   0.00  0     # Trailer 3
+)TXT";
 
 static float Limite(float v, float m) { return v != v ? 0 : v > m ? m : v < -m ? -m : v; }
 
@@ -84,7 +310,7 @@ static void LerAjustes(const char* caminho)
     char linha[200];
     int n = 0;
     gApe[0] = 0.05f; gApe[1] = 0.06f; gApe[2] = 0.02f; gInclinar = 1.0f; gBaixo = 2.0f;
-    while (n < 64 && fgets(linha, sizeof(linha), f))
+    while (n < 300 && fgets(linha, sizeof(linha), f))
     {
         for (char* p = linha; *p; p++)
             if (*p == ',') *p = '.';      // aceita 0,10 e 0.10
@@ -447,7 +673,7 @@ extern "C" void OnModLoad()
     logger->SetTag("FPS Teste");
     uintptr_t lib = aml->GetLib("libGTASA.so");
     void* h = aml->GetLibHandle("libGTASA.so");
-    if (!lib || !h) { Note("v37: libGTASA nao encontrada"); return; }
+    if (!lib || !h) { Note("v38: libGTASA nao encontrada"); return; }
 
     FindPlayerPed     = (FindPlayerPed_t)aml->GetSym(h, "_Z13FindPlayerPedi");
     FindPlayerVehicle = (FindPlayerVehicle_t)aml->GetSym(h, "_Z17FindPlayerVehicleib");
@@ -460,18 +686,18 @@ extern "C" void OnModLoad()
     if (!FindPlayerPed || !FindPlayerVehicle || !GetHier || !GetIndex || !Camera
         || *slot != lib + 0x4a68f5)
     {
-        Note("v37: NAO ativado (funcao ausente ou tabela diferente)");
-        aml->ShowToast(true, "FPS Teste v37: NAO ativado");
+        Note("v38: NAO ativado (funcao ausente ou tabela diferente)");
+        aml->ShowToast(true, "FPS Teste v38: NAO ativado");
         return;
     }
     Render_orig = (Render_t)*slot;
     aml->Unprot((uintptr_t)slot, sizeof(uintptr_t));
     *slot = (uintptr_t)&HookOf_Render;
-    Note("v37 carregado: gancho OK");
+    Note("v38 carregado: gancho OK");
 
     GetStat = (GetStat_t)aml->GetSym(h, "_ZN6CStats12GetStatValueEt");
     if (!GetStat) GetStat = (GetStat_t)aml->GetSym(h, "_ZN6CStats12GetStatValueE6eStats");
-    Note(GetStat ? "v37: gordura e musculo OK" : "v37: gordura e musculo indisponiveis");
+    Note(GetStat ? "v38: gordura e musculo OK" : "v38: gordura e musculo indisponiveis");
 
     uintptr_t* slotProc = (uintptr_t*)(lib + 0x675614);
     if (*slotProc == lib + 0x3cd4d5)
@@ -479,9 +705,9 @@ extern "C" void OnModLoad()
         CamProc_orig = (CamProc_t)*slotProc;
         aml->Unprot((uintptr_t)slotProc, sizeof(uintptr_t));
         *slotProc = (uintptr_t)&HookOf_CamProc;
-        Note("v37: inclinacao do helicoptero OK");
+        Note("v38: inclinacao do helicoptero OK");
     }
-    else Note("v37: inclinacao NAO ativada (entrada diferente)");
+    else Note("v38: inclinacao NAO ativada (entrada diferente)");
 
     // entrada por onde o jogo prende a camera (conferida no log da v23)
     uintptr_t* slotCam = (uintptr_t*)(lib + 0x66ead8);
@@ -493,8 +719,8 @@ extern "C" void OnModLoad()
         char path[512];
         snprintf(path, sizeof(path), "%s/fpsajustes.txt", aml->GetAndroidDataPath());
         LerAjustes(path);
-        Note("v37: ajuste de camera OK");
+        Note("v38: ajuste de camera OK");
     }
-    else Note("v37: ajuste de camera NAO ativado (entrada diferente)");
-    aml->ShowToast(true, "FPS Teste v37: ativado");
+    else Note("v38: ajuste de camera NAO ativado (entrada diferente)");
+    aml->ShowToast(true, "FPS Teste v38: ativado");
 }
