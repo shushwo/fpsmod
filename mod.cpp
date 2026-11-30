@@ -7,9 +7,9 @@
 #include <math.h>
 #include <time.h>
 
-MYMODCFG(net.fpsmod.teste, FPS Teste, 40.0, VoceMesmo)
+MYMODCFG(net.fpsmod.teste, FPS Teste, 41.0, VoceMesmo)
 
-// v40: com a camera perto (1a pessoa), esconde cabeca e tronco em moto/bicicleta/
+// v41: com a camera perto (1a pessoa), esconde cabeca e tronco em moto/bicicleta/
 // quadri e so a cabeca nos outros veiculos, a pe e nadando
 // e a camera esta perto da cabeca (primeira pessoa). Nao altera arquivos.
 static void Note(const char* msg)
@@ -39,6 +39,7 @@ struct Ajuste { int modelo; float frente, altura, inclina; };
 static Ajuste gAjustes[300];
 static int gNumAjustes = 0;
 static float gInclinar = 1.0f;      // linha "inclinar N" (0 desliga, 1 total)
+static float gOlhar = 1.0f;         // linha "olhar N": 0 desliga, negativo inverte
 static float gBaixo = 2.0f;         // linha "baixo N": a pe, olhando mais que isso
                                     // para baixo a cabeca nao e escondida
 
@@ -63,6 +64,8 @@ ape 0.05 0.06 0.02
 baixo 2
 # Helicopters and planes roll the view (0 = off, 1.0 = full)
 inclinar 1.0
+# Drag your finger to look around inside vehicles (1.0 = normal speed, 0 = off, -1.0 = inverted)
+olhar 1.0
 
 # ===== CARS AND TRUCKS =====
 445   0.00   0.00  0     # Admiral
@@ -309,7 +312,7 @@ static void LerAjustes(const char* caminho)
     }
     char linha[200];
     int n = 0;
-    gApe[0] = 0.05f; gApe[1] = 0.06f; gApe[2] = 0.02f; gInclinar = 1.0f; gBaixo = 2.0f;
+    gApe[0] = 0.05f; gApe[1] = 0.06f; gApe[2] = 0.02f; gInclinar = 1.0f; gBaixo = 2.0f; gOlhar = 1.0f;
     while (n < 300 && fgets(linha, sizeof(linha), f))
     {
         for (char* p = linha; *p; p++)
@@ -318,6 +321,11 @@ static void LerAjustes(const char* caminho)
         if (sscanf(linha, " inclinar %f", &h) == 1)
         {
             gInclinar = h > 0 ? (h < 1 ? h : 1) : 0;
+            continue;
+        }
+        if (sscanf(linha, " olhar %f", &h) == 1)
+        {
+            gOlhar = Limite(h, 5.0f);
             continue;
         }
         if (sscanf(linha, " baixo %f", &h) == 1)
@@ -606,12 +614,9 @@ static bool Inclinar(const float* frente, float* cima, const float* veiculo, flo
     return true;
 }
 
-static void HookOf_CamProc(void* cam)
+static void InclinarCamera(void* cam, void* veh)
 {
-    CamProc_orig(cam);
-    if (gInclinar <= 0 || time(NULL) - gCamPresa > 1) return;
-    void* veh = FindPlayerPed(-1) ? FindPlayerVehicle(-1, false) : NULL;
-    if (!veh || !IsHeliModel(*(uint16_t*)((char*)veh + 0x26))) return;
+    if (gInclinar <= 0 || !IsHeliModel(*(uint16_t*)((char*)veh + 0x26))) return;
     char* m = *(char**)((char*)veh + 0x14);
     if (!m) return;
     const float* acima = (const float*)(m + 0x20);
@@ -630,6 +635,123 @@ static void HookOf_CamProc(void* cam)
         Note(t);
     }
     if (ok) Inclinar(frente, cima, acima, gInclinar);
+}
+
+// ---- olhar livre dentro dos veiculos ----
+// Arrastar o dedo gira so a visao; depois de 1 s sem toque ela volta para a frente.
+typedef bool (*Tocou_t)(int, float*, int);
+typedef bool (*Botao_t)(void*, bool);
+static Tocou_t Tocou;
+static Botao_t BotaoEsq, BotaoDir;
+static void* (*PegarPad)(int);
+
+#define REGIAO_OLHAR 175          // widget que o proprio jogo usa para girar a camera
+#define GRAUS_POR_UNIDADE 0.04f
+
+static float gGiro = 0, gSobe = 0;          // graus: giro + = direita, sobe + = cima
+static long long gUltimoQuadro = 0, gUltimoToque = 0;
+static void* gVeiculoOlhar = NULL;
+static int gLogsOlhar = 0;
+static bool gTocando = false;
+
+static long long Agora()
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (long long)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+
+// gira frente e cima da camera: primeiro para os lados, depois para cima/baixo
+static void Girar(float* frente, float* cima, float giro, float sobe)
+{
+    const float rad = 3.14159265f / 180.0f;
+    float lado[3] = { frente[1]*cima[2] - frente[2]*cima[1],      // direita
+                      frente[2]*cima[0] - frente[0]*cima[2],
+                      frente[0]*cima[1] - frente[1]*cima[0] };
+    float cg = cosf(giro * rad), sg = sinf(giro * rad);
+    float cs = cosf(sobe * rad), ss = sinf(sobe * rad);
+    for (int k = 0; k < 3; k++)
+    {
+        float f = frente[k] * cg + lado[k] * sg;
+        float u = cima[k];
+        frente[k] = f * cs + u * ss;
+        cima[k] = u * cs - f * ss;
+    }
+}
+
+static void OlharLivre(void* cam, void* veh)
+{
+    if (!Tocou || gOlhar == 0) return;
+    long long agora = Agora();
+    long long dt = agora - gUltimoQuadro;
+    if (veh != gVeiculoOlhar || dt > 500)      // entrou agora, pausou, etc.
+    {
+        gVeiculoOlhar = veh; gGiro = gSobe = 0; gUltimoToque = 0; dt = 16;
+        gUltimoQuadro = agora - dt;
+    }
+    if (dt >= 5)                               // uma vez por quadro
+    {
+        gUltimoQuadro = agora;
+        float v[2] = { 0, 0 };
+        bool toque = Tocou(REGIAO_OLHAR, v, 1);
+        if (toque && !(fabsf(v[0]) <= 128 && fabsf(v[1]) <= 128)) toque = false;
+
+        int lado = 0;                          // botoes de tiro viram a visao
+        void* pad = PegarPad ? PegarPad(0) : NULL;
+        if (pad && BotaoEsq && BotaoDir && !IsHeliModel(*(uint16_t*)((char*)veh + 0x26)))
+        {
+            if (BotaoEsq(pad, true)) lado = -1;
+            else if (BotaoDir(pad, true)) lado = 1;
+        }
+
+        float passo = dt * 0.008f;             // suavidade da volta
+        if (passo > 1) passo = 1;
+        if (toque)
+        {
+            gGiro += v[0] * GRAUS_POR_UNIDADE * gOlhar;
+            gSobe -= v[1] * GRAUS_POR_UNIDADE * gOlhar;
+            if (gGiro > 180) gGiro = 180;
+            if (gGiro < -180) gGiro = -180;
+            if (gSobe > 40) gSobe = 40;
+            if (gSobe < -40) gSobe = -40;
+            gUltimoToque = agora;
+        }
+        else if (lado)
+        {
+            gGiro += (lado * 90.0f - gGiro) * passo;
+            gSobe -= gSobe * passo;
+            gUltimoToque = 0;                  // soltou o botao: volta na hora
+        }
+        else if (agora - gUltimoToque > 1000)
+        {
+            gGiro -= gGiro * passo * 0.7f;
+            gSobe -= gSobe * passo * 0.7f;
+        }
+
+        if (toque && !gTocando && gLogsOlhar < 15)
+        {
+            gLogsOlhar++;
+            char t[120];
+            snprintf(t, sizeof(t), "olhar: toque dx=%.0f dy=%.0f", v[0], v[1]);
+            Note(t);
+        }
+        gTocando = toque;
+    }
+
+    if (fabsf(gGiro) < 0.1f && fabsf(gSobe) < 0.1f) return;
+    float* frente = (float*)((char*)cam + CAM_FRENTE);
+    float* cima = (float*)((char*)cam + CAM_CIMA);
+    if (CaraDeCamera(frente, cima)) Girar(frente, cima, gGiro, gSobe);
+}
+
+static void HookOf_CamProc(void* cam)
+{
+    CamProc_orig(cam);
+    if (time(NULL) - gCamPresa > 1) return;
+    void* veh = FindPlayerPed(-1) ? FindPlayerVehicle(-1, false) : NULL;
+    if (!veh) return;
+    InclinarCamera(cam, veh);
+    OlharLivre(cam, veh);
 }
 
 typedef void (*Attach_t)(void*, void*, void*, Vec3*, Vec3*, float, short, int);
@@ -743,7 +865,7 @@ static void AtivarPulo(void* h, uintptr_t lib)
     if (!GetPad || !JumpJustDown || !alvo)
     {
         char b[120];
-        snprintf(b, sizeof(b), "v40: pulo NAO ativado (pad=%d pulo=%d tarefa=%d)",
+        snprintf(b, sizeof(b), "v41: pulo NAO ativado (pad=%d pulo=%d tarefa=%d)",
                  GetPad != NULL, JumpJustDown != NULL, alvo != 0);
         Note(b);
         return;
@@ -751,7 +873,7 @@ static void AtivarPulo(void* h, uintptr_t lib)
     ProcessPed_orig = (ProcessPed_t)alvo;
     int n = TrocarEntradas(alvo, (uintptr_t)&HookOf_ProcessPed);
     char b[80];
-    snprintf(b, sizeof(b), n ? "v40: pulo OK (%d entradas)" : "v40: pulo NAO ativado (%d entradas)", n);
+    snprintf(b, sizeof(b), n ? "v41: pulo OK (%d entradas)" : "v41: pulo NAO ativado (%d entradas)", n);
     Note(b);
 }
 
@@ -803,13 +925,13 @@ static void AtivarTiro(void* h, uintptr_t lib)
     uintptr_t* slot = (uintptr_t*)(lib + 0x674b30);
     if (!GetPad || !OlhaEsq || !OlhaDir || *slot != lib + 0x5e2659)
     {
-        Note("v40: tiro NAO ativado (funcao ausente ou entrada diferente)");
+        Note("v41: tiro NAO ativado (funcao ausente ou entrada diferente)");
         return;
     }
     DriveBy_orig = (DriveBy_t)*slot;
     aml->Unprot((uintptr_t)slot, sizeof(uintptr_t));
     *slot = (uintptr_t)&HookOf_DriveBy;
-    Note("v40: tiro dos veiculos OK");
+    Note("v41: tiro dos veiculos OK");
 }
 
 extern "C" void OnModLoad()
@@ -817,7 +939,7 @@ extern "C" void OnModLoad()
     logger->SetTag("FPS Teste");
     uintptr_t lib = aml->GetLib("libGTASA.so");
     void* h = aml->GetLibHandle("libGTASA.so");
-    if (!lib || !h) { Note("v40: libGTASA nao encontrada"); return; }
+    if (!lib || !h) { Note("v41: libGTASA nao encontrada"); return; }
 
     FindPlayerPed     = (FindPlayerPed_t)aml->GetSym(h, "_Z13FindPlayerPedi");
     FindPlayerVehicle = (FindPlayerVehicle_t)aml->GetSym(h, "_Z17FindPlayerVehicleib");
@@ -830,18 +952,18 @@ extern "C" void OnModLoad()
     if (!FindPlayerPed || !FindPlayerVehicle || !GetHier || !GetIndex || !Camera
         || *slot != lib + 0x4a68f5)
     {
-        Note("v40: NAO ativado (funcao ausente ou tabela diferente)");
-        aml->ShowToast(true, "FPS Teste v40: NAO ativado");
+        Note("v41: NAO ativado (funcao ausente ou tabela diferente)");
+        aml->ShowToast(true, "FPS Teste v41: NAO ativado");
         return;
     }
     Render_orig = (Render_t)*slot;
     aml->Unprot((uintptr_t)slot, sizeof(uintptr_t));
     *slot = (uintptr_t)&HookOf_Render;
-    Note("v40 carregado: gancho OK");
+    Note("v41 carregado: gancho OK");
 
     GetStat = (GetStat_t)aml->GetSym(h, "_ZN6CStats12GetStatValueEt");
     if (!GetStat) GetStat = (GetStat_t)aml->GetSym(h, "_ZN6CStats12GetStatValueE6eStats");
-    Note(GetStat ? "v40: gordura e musculo OK" : "v40: gordura e musculo indisponiveis");
+    Note(GetStat ? "v41: gordura e musculo OK" : "v41: gordura e musculo indisponiveis");
 
     uintptr_t* slotProc = (uintptr_t*)(lib + 0x675614);
     if (*slotProc == lib + 0x3cd4d5)
@@ -849,9 +971,9 @@ extern "C" void OnModLoad()
         CamProc_orig = (CamProc_t)*slotProc;
         aml->Unprot((uintptr_t)slotProc, sizeof(uintptr_t));
         *slotProc = (uintptr_t)&HookOf_CamProc;
-        Note("v40: inclinacao do helicoptero OK");
+        Note("v41: inclinacao do helicoptero OK");
     }
-    else Note("v40: inclinacao NAO ativada (entrada diferente)");
+    else Note("v41: inclinacao NAO ativada (entrada diferente)");
 
     // entrada por onde o jogo prende a camera (conferida no log da v23)
     uintptr_t* slotCam = (uintptr_t*)(lib + 0x66ead8);
@@ -863,10 +985,15 @@ extern "C" void OnModLoad()
         char path[512];
         snprintf(path, sizeof(path), "%s/fpsajustes.txt", aml->GetAndroidDataPath());
         LerAjustes(path);
-        Note("v40: ajuste de camera OK");
+        Note("v41: ajuste de camera OK");
     }
-    else Note("v40: ajuste de camera NAO ativado (entrada diferente)");
+    else Note("v41: ajuste de camera NAO ativado (entrada diferente)");
     AtivarPulo(h, lib);
     AtivarTiro(h, lib);
-    aml->ShowToast(true, "FPS Teste v40: ativado");
+    Tocou = (Tocou_t)aml->GetSym(h, "_ZN15CTouchInterface9IsTouchedENS_9WidgetIDsEP9CVector2Di");
+    BotaoEsq = (Botao_t)aml->GetSym(h, "_ZN4CPad11GetLookLeftEb");
+    BotaoDir = (Botao_t)aml->GetSym(h, "_ZN4CPad12GetLookRightEb");
+    PegarPad = (void* (*)(int))aml->GetSym(h, "_ZN4CPad6GetPadEi");
+    Note(Tocou ? "v41: olhar livre OK" : "v41: olhar livre NAO ativado");
+    aml->ShowToast(true, "FPS Teste v41: ativado");
 }
