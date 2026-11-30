@@ -7,7 +7,7 @@
 #include <math.h>
 #include <time.h>
 
-MYMODCFG(net.fpsmod.teste, FPS Teste, 47.0, VoceMesmo)
+MYMODCFG(net.fpsmod.teste, FPS Teste, 48.0, VoceMesmo)
 
 // v43: com a camera perto (1a pessoa), esconde cabeca e tronco em moto/bicicleta/
 // quadri e so a cabeca nos outros veiculos, a pe e nadando
@@ -47,6 +47,21 @@ static float gBaixo = 2.0f;         // linha "baixo N": a pe, olhando mais que i
 // extra se musculoso. Linha "ape B G M" no fpsajustes.txt
 static float gApe[3] = { 0.05f, 0.06f, 0.02f };
 
+// v48: onde a mao direita fica na tela ao mirar de pe em 1a pessoa (metros a partir da
+// camera: para a direita, para a frente, para cima). Tudo 0 = nao mexe naquela arma.
+static float gArmaPos[47][3];
+static void ArmasPadrao()
+{
+    memset(gArmaPos, 0, sizeof(gArmaPos));
+    static const int longas[] = { 25, 27, 29, 30, 31, 33, 37, 38 };
+    for (unsigned i = 0; i < sizeof(longas) / sizeof(longas[0]); i++)
+    {
+        gArmaPos[longas[i]][0] = 0.14f;
+        gArmaPos[longas[i]][1] = 0.38f;
+        gArmaPos[longas[i]][2] = -0.22f;
+    }
+}
+
 static const char* PADRAO = R"TXT(# FIRST PERSON CAMERA SETTINGS (file name must be: fpsajustes.txt)
 #
 # One vehicle per line:   number  forward  height  tilt
@@ -66,6 +81,10 @@ baixo 2
 inclinar 1.0
 # Drag your finger to look around inside vehicles (1.0 = normal speed, 0 = off, -1.0 = inverted)
 olhar 1.0
+# Long guns aiming while standing:  arma  weapon_number  right  forward  height
+# Defaults: 0.14 0.38 -0.22 for 25 27 29 30 31 33 37 38.  "arma 30 0 0 0" turns one off.
+# Remove the # to change, example:
+# arma 38 0.14 0.40 -0.25
 
 # ===== CARS AND TRUCKS =====
 445   0.00   0.00  0     # Admiral
@@ -313,6 +332,7 @@ static void LerAjustes(const char* caminho)
     char linha[200];
     int n = 0;
     gApe[0] = 0.05f; gApe[1] = 0.06f; gApe[2] = 0.02f; gInclinar = 1.0f; gBaixo = 2.0f; gOlhar = 1.0f;
+    ArmasPadrao();
     while (n < 300 && fgets(linha, sizeof(linha), f))
     {
         for (char* p = linha; *p; p++)
@@ -321,6 +341,14 @@ static void LerAjustes(const char* caminho)
         if (sscanf(linha, " inclinar %f", &h) == 1)
         {
             gInclinar = h > 0 ? (h < 1 ? h : 1) : 0;
+            continue;
+        }
+        int qualArma;
+        float p[3];
+        if (sscanf(linha, " arma %d %f %f %f", &qualArma, &p[0], &p[1], &p[2]) == 4)
+        {
+            if (qualArma >= 22 && qualArma < 47)
+                for (int k = 0; k < 3; k++) gArmaPos[qualArma][k] = Limite(p[k], 1.0f);
             continue;
         }
         if (sscanf(linha, " olhar %f", &h) == 1)
@@ -459,9 +487,126 @@ static bool IsBoatModel(int m)
     return false;
 }
 
+// v48: arma grande na visao. Ao mirar de pe o jogo segura essas armas junto do rosto ou na
+// cintura, fora da tela. Aqui os bracos (e a arma, desenhada a parte) sao deslocados so no
+// desenho, para a mao direita ficar no lugar escolhido. Agachado nao muda nada.
+static long long Agora();
+static int ArmaNaMao(void* ped);
+static long long gMirouEm = 0;       // ultima vez que o jogo rodou a mira do corpo do CJ
+static float gDesl[3];               // deslocamento usado neste quadro (braco e arma)
+static long long gDeslEm = 0;
+static int gLogsArma = 0;
+
+static bool CalcularArma(void* ped, void* hier, Matrix* array, int nodes, const char* camMatrix)
+{
+    static float forca = 0;
+    static long long antes = 0;
+    static int armaAntes = -1, armaLog = -1;
+    RecarregarAjustes();
+    long long agora = Agora();
+    float passo = (agora - antes) / 150.0f;       // entra e sai em 0,15 s
+    passo = passo > 0 ? (passo < 1 ? passo : 1) : 0;
+    antes = agora;
+
+    int arma = ArmaNaMao(ped);
+    if (arma != armaAntes) { armaAntes = arma; forca = 0; }
+    if (arma < 22 || arma >= 47) return false;
+    const float* p = gArmaPos[arma];
+    if (p[0] == 0 && p[1] == 0 && p[2] == 0) return false;
+
+    bool agachado = (*(uint32_t*)((char*)ped + 0x484) & 0x04000000) != 0;
+    bool mirando = agora - gMirouEm < 150 && !agachado;
+    forca += mirando ? passo : -passo;
+    forca = forca > 0 ? (forca < 1 ? forca : 1) : 0;
+    if (forca <= 0) return false;
+
+    int mao = GetIndex(hier, 24);                 // mao direita: e onde a arma e presa
+    if (mao < 0 || mao >= nodes) return false;
+    const float* f = (const float*)(camMatrix + 0x10);
+    const float* c = (const float*)(camMatrix + 0x20);
+    const float* o = (const float*)(camMatrix + 0x30);
+    float d[3] = { f[1] * c[2] - f[2] * c[1],     // direita da tela = frente x cima
+                   f[2] * c[0] - f[0] * c[2],
+                   f[0] * c[1] - f[1] * c[0] };
+    float len = sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+    if (!(len > 0.5f && len < 1.5f)) return false;
+    float tam = 0;
+    for (int k = 0; k < 3; k++)
+    {
+        float alvo = o[k] + d[k] / len * p[0] + f[k] * p[1] + c[k] * p[2];
+        gDesl[k] = (alvo - array[mao].pos[k]) * forca;
+        tam += gDesl[k] * gDesl[k];
+    }
+    if (!(tam < 1.5f * 1.5f)) return false;
+    gDeslEm = agora;
+    if (forca >= 1 && arma != armaLog && gLogsArma < 20)
+    {
+        armaLog = arma;
+        gLogsArma++;
+        char t[120];
+        snprintf(t, sizeof(t), "v48: arma na visao arma=%d movida=%.2f %.2f %.2f",
+                 arma, gDesl[0], gDesl[1], gDesl[2]);
+        Note(t);
+    }
+    return true;
+}
+
+static void MoverBracos(void* hier, Matrix* array, int nodes)
+{
+    static const int ossos[] = { 21,22,23,24,25,26, 31,32,33,34,35,36 };
+    for (unsigned i = 0; i < sizeof(ossos) / sizeof(ossos[0]); i++)
+    {
+        int n = GetIndex(hier, ossos[i]);
+        if (n < 0 || n >= nodes) continue;
+        for (int k = 0; k < 3; k++) array[n].pos[k] += gDesl[k];
+    }
+}
+
+typedef void (*Armas_t)();
+static Armas_t Armas_orig;
+
+// as armas na mao sao desenhadas depois do corpo: desloca a mao so durante esse desenho
+static void HookOf_Armas()
+{
+    Matrix* mao = NULL;
+    float guardada[3];
+    void* ped = gDeslEm && Agora() - gDeslEm < 100 ? FindPlayerPed(-1) : NULL;
+    void* clump = ped ? *(void**)((char*)ped + 0x18) : NULL;
+    void* hier = clump ? GetHier(clump) : NULL;
+    Matrix* array = hier ? *(Matrix**)((char*)hier + 8) : NULL;
+    if (array)
+    {
+        int n = GetIndex(hier, 24);
+        if (n >= 0 && n < *(int*)((char*)hier + 4))
+        {
+            mao = &array[n];
+            memcpy(guardada, mao->pos, sizeof(guardada));
+            for (int k = 0; k < 3; k++) mao->pos[k] += gDesl[k];
+        }
+    }
+    Armas_orig();
+    if (mao) memcpy(mao->pos, guardada, sizeof(guardada));
+}
+
+static void AtivarArmaNaVisao(void* h, uintptr_t lib)
+{
+    uintptr_t* slot = (uintptr_t*)(lib + 0x675dac);
+    uintptr_t alvo = (uintptr_t)aml->GetSym(h, "_ZN18CVisibilityPlugins21RenderWeaponPedsForPCEv");
+    if (!alvo || *slot != alvo)
+    {
+        Note("v48: arma na visao NAO ativada");
+        return;
+    }
+    Armas_orig = (Armas_t)*slot;
+    aml->Unprot((uintptr_t)slot, sizeof(uintptr_t));
+    *slot = (uintptr_t)&HookOf_Armas;
+    Note("v48: arma na visao OK");
+}
+
 static bool NaLuneta();
 static void HookOf_Render(void* ped)
 {
+    if (ped == FindPlayerPed(-1)) gDeslEm = 0;
     if (NaLuneta() && ped == FindPlayerPed(-1)) return;
     if (ped != FindPlayerPed(-1)) { Render_orig(ped); return; }
 
@@ -563,13 +708,12 @@ static void HookOf_Render(void* ped)
     static Matrix inteiro[100];
     RecarregarAjustes();
     const bool afastar = !veh && (gApe[0] != 0 || gApe[1] != 0 || gApe[2] != 0);
-    if (afastar)
-    {
-        memcpy(inteiro, array, nodes * sizeof(Matrix));
-        AfastarCorpo(ped, hier, array, nodes, camMatrix);
-    }
+    const bool mover = !veh && Armas_orig && CalcularArma(ped, hier, array, nodes, camMatrix);
+    if (afastar || mover) memcpy(inteiro, array, nodes * sizeof(Matrix));
+    if (afastar) AfastarCorpo(ped, hier, array, nodes, camMatrix);
+    if (mover) MoverBracos(hier, array, nodes);
     Render_orig(ped);
-    if (afastar) memcpy(array, inteiro, nodes * sizeof(Matrix));
+    if (afastar || mover) memcpy(array, inteiro, nodes * sizeof(Matrix));
     for (int i = 0; i < N; i++)
         if (idx[i] >= 0) array[idx[i]] = saved[i];
 }
@@ -935,7 +1079,7 @@ static void AtivarLuneta(void* h, uintptr_t lib)
         if (!devolver || !alvo || *(uintptr_t*)(lib + t[i].entrada) != alvo)
         {
             char b[100];
-            snprintf(b, sizeof(b), "v47: luneta NAO ativada (item %d)", i);
+            snprintf(b, sizeof(b), "v48: luneta NAO ativada (item %d)", i);
             Note(b);
             return;
         }
@@ -950,9 +1094,9 @@ static void AtivarLuneta(void* h, uintptr_t lib)
     SairDaMira = (SairMira_t)aml->GetSym(h, "_ZN4CPad16GetExitTargetingEv");
     SoltarAlvo = (Metodo_t)aml->GetSym(h, "_ZN10CPlayerPed17ClearWeaponTargetEv");
     LimparModo = (Metodo_t)aml->GetSym(h, "_ZN7CCamera21ClearPlayerWeaponModeEv");
-    if (!SairDaMira || !SoltarAlvo || !LimparModo) { Note("v47: luneta sem funcao de saida"); return; }
+    if (!SairDaMira || !SoltarAlvo || !LimparModo) { Note("v48: luneta sem funcao de saida"); return; }
     Devolver = devolver;
-    Note("v47: luneta OK");
+    Note("v48: luneta OK");
 }
 
 static bool PularSeApertou(void* tarefa, void* ped)
@@ -1025,7 +1169,7 @@ static void AtivarPulo(void* h, uintptr_t lib)
     if (!GetPad || !JumpJustDown || !alvo)
     {
         char b[120];
-        snprintf(b, sizeof(b), "v47: pulo NAO ativado (pad=%d pulo=%d tarefa=%d)",
+        snprintf(b, sizeof(b), "v48: pulo NAO ativado (pad=%d pulo=%d tarefa=%d)",
                  GetPad != NULL, JumpJustDown != NULL, alvo != 0);
         Note(b);
         return;
@@ -1033,7 +1177,7 @@ static void AtivarPulo(void* h, uintptr_t lib)
     ProcessPed_orig = (ProcessPed_t)alvo;
     int n = TrocarEntradas(alvo, (uintptr_t)&HookOf_ProcessPed);
     char b[80];
-    snprintf(b, sizeof(b), n ? "v47: pulo OK (%d entradas)" : "v47: pulo NAO ativado (%d entradas)", n);
+    snprintf(b, sizeof(b), n ? "v48: pulo OK (%d entradas)" : "v48: pulo NAO ativado (%d entradas)", n);
     Note(b);
 }
 
@@ -1085,13 +1229,13 @@ static void AtivarTiro(void* h, uintptr_t lib)
     uintptr_t* slot = (uintptr_t*)(lib + 0x674b30);
     if (!GetPad || !OlhaEsq || !OlhaDir || *slot != lib + 0x5e2659)
     {
-        Note("v47: tiro NAO ativado (funcao ausente ou entrada diferente)");
+        Note("v48: tiro NAO ativado (funcao ausente ou entrada diferente)");
         return;
     }
     DriveBy_orig = (DriveBy_t)*slot;
     aml->Unprot((uintptr_t)slot, sizeof(uintptr_t));
     *slot = (uintptr_t)&HookOf_DriveBy;
-    Note("v47: tiro dos veiculos OK");
+    Note("v48: tiro dos veiculos OK");
 }
 
 // v45: tiro na mira, a pe, em 1a pessoa.
@@ -1106,6 +1250,9 @@ static Linha_t Linha_orig;
 static bool gTiroNaMira = false;   // ligado so durante o tiro do jogador
 static bool gUsouLinha = false;
 static int gLogsMira = 0;
+
+// armas que o CJ aponta: as de bala, lanca-foguetes, lanca-chamas, spray e extintor
+static bool ArmaQueAponta(int arma) { return (arma >= 22 && arma <= 38 && arma != 34) || arma == 41 || arma == 42; }
 
 // armas de bala: pistolas, escopetas, submetralhadoras, fuzis, rifle sem luneta e minigun
 static bool ArmaDeBala(int arma) { return (arma >= 22 && arma <= 33) || arma == 38; }
@@ -1164,7 +1311,7 @@ static bool HookOf_Atirar(void* arma, void* quem, Vet* origem, Vet* cano, void* 
         gLogsMira++;
         Vet frente = *(Vet*)(cam + 0x168);
         char t[120];
-        snprintf(t, sizeof(t), "v47: tiro arma=%d linha=%s frente=%.2f %.2f %.2f",
+        snprintf(t, sizeof(t), "v48: tiro arma=%d linha=%s frente=%.2f %.2f %.2f",
                  tipo, gUsouLinha ? "mira" : "NAO", frente.x, frente.y, frente.z);
         Note(t);
     }
@@ -1185,7 +1332,7 @@ static void AtivarMira(void* h, uintptr_t lib)
         if (!alvo || *(uintptr_t*)(lib + t[i].entrada) != alvo)
         {
             char m[100];
-            snprintf(m, sizeof(m), "v47: tiro na mira NAO ativado (item %d)", i);
+            snprintf(m, sizeof(m), "v48: tiro na mira NAO ativado (item %d)", i);
             Note(m);
             return;
         }
@@ -1197,7 +1344,7 @@ static void AtivarMira(void* h, uintptr_t lib)
         aml->Unprot((uintptr_t)slot, sizeof(uintptr_t));
         *slot = (uintptr_t)t[i].novo;
     }
-    Note("v47: tiro na mira OK");
+    Note("v48: tiro na mira OK");
 }
 
 // v47: corpo do CJ acompanha a camera (para cima e para baixo) ao mirar em 1a pessoa.
@@ -1218,8 +1365,9 @@ static uintptr_t HookOf_MirarCorpo(void* tarefa, void* ped)
     char* cam = CamAtiva();
     char* dados = (cj && ped == cj) ? *(char**)((char*)ped + 0x444) : NULL;
     char* info = *(char**)((char*)tarefa + 0x30);
+    if (cj && ped == cj) gMirouEm = Agora();
     if (!dados || !cam || !info || *(void**)((char*)tarefa + 0x1c) != NULL    // alvo travado
-        || !ArmaDeBala(ArmaNaMao(ped)) || FindPlayerVehicle(-1, false)
+        || !ArmaQueAponta(ArmaNaMao(ped)) || FindPlayerVehicle(-1, false)
         || !CameraDoScript(ped) || *(uint16_t*)(cam + 0x0e) != 8)
         return MirarCorpo_orig(tarefa, ped);
 
@@ -1256,7 +1404,7 @@ static uintptr_t HookOf_MirarCorpo(void* tarefa, void* ped)
         gInclinaCorpo = nova;
         gLogsCorpo++;
         char t[120];
-        snprintf(t, sizeof(t), "v47: corpo arma=%d braco=%d inclinacao antiga=%.2f nova=%.2f",
+        snprintf(t, sizeof(t), "v48: corpo arma=%d braco=%d inclinacao antiga=%.2f nova=%.2f",
                  arma, braco ? 1 : 0, antiga, nova);
         Note(t);
     }
@@ -1269,13 +1417,13 @@ static void AtivarCorpo(void* h, uintptr_t lib)
     uintptr_t alvo = (uintptr_t)aml->GetSym(h, "_ZN17CTaskSimpleUseGun6AimGunEP4CPed");
     if (!Linha_orig || !alvo || *slot != alvo)
     {
-        Note("v47: corpo na mira NAO ativado");
+        Note("v48: corpo na mira NAO ativado");
         return;
     }
     MirarCorpo_orig = (MirarCorpo_t)*slot;
     aml->Unprot((uintptr_t)slot, sizeof(uintptr_t));
     *slot = (uintptr_t)&HookOf_MirarCorpo;
-    Note("v47: corpo na mira OK");
+    Note("v48: corpo na mira OK");
 }
 
 extern "C" void OnModLoad()
@@ -1283,7 +1431,7 @@ extern "C" void OnModLoad()
     logger->SetTag("FPS Teste");
     uintptr_t lib = aml->GetLib("libGTASA.so");
     void* h = aml->GetLibHandle("libGTASA.so");
-    if (!lib || !h) { Note("v47: libGTASA nao encontrada"); return; }
+    if (!lib || !h) { Note("v48: libGTASA nao encontrada"); return; }
 
     FindPlayerPed     = (FindPlayerPed_t)aml->GetSym(h, "_Z13FindPlayerPedi");
     FindPlayerVehicle = (FindPlayerVehicle_t)aml->GetSym(h, "_Z17FindPlayerVehicleib");
@@ -1296,18 +1444,18 @@ extern "C" void OnModLoad()
     if (!FindPlayerPed || !FindPlayerVehicle || !GetHier || !GetIndex || !Camera
         || *slot != lib + 0x4a68f5)
     {
-        Note("v47: NAO ativado (funcao ausente ou tabela diferente)");
-        aml->ShowToast(true, "FPS Teste v47: NAO ativado");
+        Note("v48: NAO ativado (funcao ausente ou tabela diferente)");
+        aml->ShowToast(true, "FPS Teste v48: NAO ativado");
         return;
     }
     Render_orig = (Render_t)*slot;
     aml->Unprot((uintptr_t)slot, sizeof(uintptr_t));
     *slot = (uintptr_t)&HookOf_Render;
-    Note("v47 carregado: gancho OK");
+    Note("v48 carregado: gancho OK");
 
     GetStat = (GetStat_t)aml->GetSym(h, "_ZN6CStats12GetStatValueEt");
     if (!GetStat) GetStat = (GetStat_t)aml->GetSym(h, "_ZN6CStats12GetStatValueE6eStats");
-    Note(GetStat ? "v47: gordura e musculo OK" : "v47: gordura e musculo indisponiveis");
+    Note(GetStat ? "v48: gordura e musculo OK" : "v48: gordura e musculo indisponiveis");
 
     uintptr_t* slotProc = (uintptr_t*)(lib + 0x675614);
     if (*slotProc == lib + 0x3cd4d5)
@@ -1315,9 +1463,9 @@ extern "C" void OnModLoad()
         CamProc_orig = (CamProc_t)*slotProc;
         aml->Unprot((uintptr_t)slotProc, sizeof(uintptr_t));
         *slotProc = (uintptr_t)&HookOf_CamProc;
-        Note("v47: inclinacao do helicoptero OK");
+        Note("v48: inclinacao do helicoptero OK");
     }
-    else Note("v47: inclinacao NAO ativada (entrada diferente)");
+    else Note("v48: inclinacao NAO ativada (entrada diferente)");
 
     // entrada por onde o jogo prende a camera (conferida no log da v23)
     uintptr_t* slotCam = (uintptr_t*)(lib + 0x66ead8);
@@ -1329,18 +1477,19 @@ extern "C" void OnModLoad()
         char path[512];
         snprintf(path, sizeof(path), "%s/fpsajustes.txt", aml->GetAndroidDataPath());
         LerAjustes(path);
-        Note("v47: ajuste de camera OK");
+        Note("v48: ajuste de camera OK");
     }
-    else Note("v47: ajuste de camera NAO ativado (entrada diferente)");
+    else Note("v48: ajuste de camera NAO ativado (entrada diferente)");
     AtivarPulo(h, lib);
     AtivarTiro(h, lib);
     AtivarLuneta(h, lib);
     AtivarMira(h, lib);
     AtivarCorpo(h, lib);
+    AtivarArmaNaVisao(h, lib);
     Tocou = (Tocou_t)aml->GetSym(h, "_ZN15CTouchInterface9IsTouchedENS_9WidgetIDsEP9CVector2Di");
     BotaoEsq = (Botao_t)aml->GetSym(h, "_ZN4CPad11GetLookLeftEb");
     BotaoDir = (Botao_t)aml->GetSym(h, "_ZN4CPad12GetLookRightEb");
     PegarPad = (void* (*)(int))aml->GetSym(h, "_ZN4CPad6GetPadEi");
-    Note(Tocou ? "v47: olhar livre OK" : "v47: olhar livre NAO ativado");
-    aml->ShowToast(true, "FPS Teste v47: ativado");
+    Note(Tocou ? "v48: olhar livre OK" : "v48: olhar livre NAO ativado");
+    aml->ShowToast(true, "FPS Teste v48: ativado");
 }
