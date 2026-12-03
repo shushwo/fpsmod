@@ -7,7 +7,7 @@
 #include <math.h>
 #include <time.h>
 
-MYMODCFG(net.fpsmod.teste, FPS Teste, 54.0, VoceMesmo)
+MYMODCFG(net.fpsmod.teste, FPS Teste, 55.0, VoceMesmo)
 
 // v43: com a camera perto (1a pessoa), esconde cabeca e tronco em moto/bicicleta/
 // quadri e so a cabeca nos outros veiculos, a pe e nadando
@@ -761,7 +761,7 @@ static Attach_t Attach_orig;
 static int gUltimoCam = -1;
 static int gLogsCam = 0;
 
-// v54\1 camera de moto e bicicleta. Antes o script fazia esta conta chamando funcoes do jogo,
+// v55: camera de moto e bicicleta. Antes o script fazia esta conta chamando funcoes do jogo,
 // o que fechava o jogo quando havia outro script CLEO instalado. A conta e a mesma.
 typedef void (*OssoPos_t)(void*, float*, unsigned, bool);
 static OssoPos_t OssoPos;                    // CPed::GetBonePosition
@@ -799,7 +799,7 @@ static bool CameraDeMoto(void* cj, int modelo, Vec3* pos, Vec3* olhar)
     {
         gLogMoto = true;
         char t[140];
-        snprintf(t, sizeof(t), "v54\1 camera de moto OK modelo=%d tronco=%.2f %.2f %.2f",
+        snprintf(t, sizeof(t), "v55: camera de moto OK modelo=%d tronco=%.2f %.2f %.2f",
                  modelo, local[0], local[1], local[2]);
         Note(t);
     }
@@ -919,6 +919,10 @@ static void VerEstado(void* ped, int arma)
 // ser ajustado nos .ifp. O campo do grupo e achado comparando a AK nivel 0 com o nivel 1.
 typedef void* (*PegaInfo_t)(int, signed char);
 static PegaInfo_t PegaInfo;
+typedef signed char (*PegaSkill_t)(void*, int);
+static PegaSkill_t PegaSkill;
+static int gLogsSkill = 0;
+static char gSkillAntes[100] = "";
 static bool gGruposOk = false;
 static int gTentativasGrupos = 0;
 static void UnificarGrupos()
@@ -932,7 +936,7 @@ static void UnificarGrupos()
         char m[300];
         for (int h = 0; h < 4; h++)
         {
-            int p = snprintf(m, sizeof(m), "v54\1 AK nivel %d (%p):", h, (void*)e[h]);
+            int p = snprintf(m, sizeof(m), "v55: AK nivel %d (%p):", h, (void*)e[h]);
             if (e[h]) for (int i = 0; i < 28 && p < 280; i++) p += snprintf(m + p, sizeof(m) - p, " %u", (unsigned)e[h][i]);
             Note(m);
         }
@@ -960,7 +964,7 @@ static void UnificarGrupos()
     if (n == 0) return;
     gGruposOk = true;
     char m[100];
-    snprintf(m, sizeof(m), "v54\1 grupos de mira unificados OK (campo=0x%x trocados=%d)", off * 4, n);
+    snprintf(m, sizeof(m), "v55: grupos de mira unificados OK (campo=0x%x trocados=%d)", off * 4, n);
     Note(m);
 }
 
@@ -968,6 +972,18 @@ static void UnificarGrupos()
 static void VerLuneta(void* ped)
 {
     UnificarGrupos();
+    if (PegaSkill && PegaInfo && gLogsSkill < 40)
+    {
+        int a = ArmaNaMao(ped);
+        if (a >= 22 && a <= 38)
+        {
+            int sk = PegaSkill(ped, a);
+            uint32_t* w = (uint32_t*)PegaInfo(a, (signed char)sk);
+            char t[100];
+            snprintf(t, sizeof(t), "v55: arma=%d habilidade=%d grupo=%u", a, sk, w ? (unsigned)w[7] : 999u);
+            if (strcmp(t, gSkillAntes) != 0) { strcpy(gSkillAntes, t); gLogsSkill++; Note(t); }
+        }
+    }
     if (!Devolver) return;
     int arma = ArmaNaMao(ped);
     void* pad = GetPad(0);
@@ -1037,7 +1053,7 @@ static void AtivarLuneta(void* h, uintptr_t lib)
         if (!devolver || !alvo || *(uintptr_t*)(lib + t[i].entrada) != alvo)
         {
             char b[100];
-            snprintf(b, sizeof(b), "v54\1 luneta NAO ativada (item %d)", i);
+            snprintf(b, sizeof(b), "v55: luneta NAO ativada (item %d)", i);
             Note(b);
             return;
         }
@@ -1052,9 +1068,9 @@ static void AtivarLuneta(void* h, uintptr_t lib)
     SairDaMira = (SairMira_t)aml->GetSym(h, "_ZN4CPad16GetExitTargetingEv");
     SoltarAlvo = (Metodo_t)aml->GetSym(h, "_ZN10CPlayerPed17ClearWeaponTargetEv");
     LimparModo = (Metodo_t)aml->GetSym(h, "_ZN7CCamera21ClearPlayerWeaponModeEv");
-    if (!SairDaMira || !SoltarAlvo || !LimparModo) { Note("v54\1 luneta sem funcao de saida"); return; }
+    if (!SairDaMira || !SoltarAlvo || !LimparModo) { Note("v55: luneta sem funcao de saida"); return; }
     Devolver = devolver;
-    Note("v54\1 luneta OK");
+    Note("v55: luneta OK");
 }
 
 static bool PularSeApertou(void* tarefa, void* ped)
@@ -1127,7 +1143,7 @@ static void AtivarPulo(void* h, uintptr_t lib)
     if (!GetPad || !JumpJustDown || !alvo)
     {
         char b[120];
-        snprintf(b, sizeof(b), "v54\1 pulo NAO ativado (pad=%d pulo=%d tarefa=%d)",
+        snprintf(b, sizeof(b), "v55: pulo NAO ativado (pad=%d pulo=%d tarefa=%d)",
                  GetPad != NULL, JumpJustDown != NULL, alvo != 0);
         Note(b);
         return;
@@ -1135,7 +1151,7 @@ static void AtivarPulo(void* h, uintptr_t lib)
     ProcessPed_orig = (ProcessPed_t)alvo;
     int n = TrocarEntradas(alvo, (uintptr_t)&HookOf_ProcessPed);
     char b[80];
-    snprintf(b, sizeof(b), n ? "v54\1 pulo OK (%d entradas)" : "v54\1 pulo NAO ativado (%d entradas)", n);
+    snprintf(b, sizeof(b), n ? "v55: pulo OK (%d entradas)" : "v55: pulo NAO ativado (%d entradas)", n);
     Note(b);
 }
 
@@ -1187,13 +1203,13 @@ static void AtivarTiro(void* h, uintptr_t lib)
     uintptr_t* slot = (uintptr_t*)(lib + 0x674b30);
     if (!GetPad || !OlhaEsq || !OlhaDir || *slot != lib + 0x5e2659)
     {
-        Note("v54\1 tiro NAO ativado (funcao ausente ou entrada diferente)");
+        Note("v55: tiro NAO ativado (funcao ausente ou entrada diferente)");
         return;
     }
     DriveBy_orig = (DriveBy_t)*slot;
     aml->Unprot((uintptr_t)slot, sizeof(uintptr_t));
     *slot = (uintptr_t)&HookOf_DriveBy;
-    Note("v54\1 tiro dos veiculos OK");
+    Note("v55: tiro dos veiculos OK");
 }
 
 // v45: tiro na mira, a pe, em 1a pessoa.
@@ -1266,7 +1282,7 @@ static bool HookOf_Atirar(void* arma, void* quem, Vet* origem, Vet* cano, void* 
         gLogsMira++;
         Vet frente = *(Vet*)(cam + 0x168);
         char t[120];
-        snprintf(t, sizeof(t), "v54\1 tiro arma=%d linha=%s frente=%.2f %.2f %.2f",
+        snprintf(t, sizeof(t), "v55: tiro arma=%d linha=%s frente=%.2f %.2f %.2f",
                  tipo, gUsouLinha ? "mira" : "NAO", frente.x, frente.y, frente.z);
         Note(t);
     }
@@ -1287,7 +1303,7 @@ static void AtivarMira(void* h, uintptr_t lib)
         if (!alvo || *(uintptr_t*)(lib + t[i].entrada) != alvo)
         {
             char m[100];
-            snprintf(m, sizeof(m), "v54\1 tiro na mira NAO ativado (item %d)", i);
+            snprintf(m, sizeof(m), "v55: tiro na mira NAO ativado (item %d)", i);
             Note(m);
             return;
         }
@@ -1299,7 +1315,7 @@ static void AtivarMira(void* h, uintptr_t lib)
         aml->Unprot((uintptr_t)slot, sizeof(uintptr_t));
         *slot = (uintptr_t)t[i].novo;
     }
-    Note("v54\1 tiro na mira OK");
+    Note("v55: tiro na mira OK");
 }
 
 // v47: corpo do CJ acompanha a camera (para cima e para baixo) ao mirar em 1a pessoa.
@@ -1361,7 +1377,7 @@ static uintptr_t HookOf_MirarCorpo(void* tarefa, void* ped)
         gInclinaCorpo = nova;
         gLogsCorpo++;
         char t[120];
-        snprintf(t, sizeof(t), "v54\1 corpo arma=%d braco=%d inclinacao antiga=%.2f nova=%.2f",
+        snprintf(t, sizeof(t), "v55: corpo arma=%d braco=%d inclinacao antiga=%.2f nova=%.2f",
                  arma, braco ? 1 : 0, antiga, nova);
         Note(t);
     }
@@ -1374,13 +1390,13 @@ static void AtivarCorpo(void* h, uintptr_t lib)
     uintptr_t alvo = (uintptr_t)aml->GetSym(h, "_ZN17CTaskSimpleUseGun6AimGunEP4CPed");
     if (!Linha_orig || !alvo || *slot != alvo)
     {
-        Note("v54\1 corpo na mira NAO ativado");
+        Note("v55: corpo na mira NAO ativado");
         return;
     }
     MirarCorpo_orig = (MirarCorpo_t)*slot;
     aml->Unprot((uintptr_t)slot, sizeof(uintptr_t));
     *slot = (uintptr_t)&HookOf_MirarCorpo;
-    Note("v54\1 corpo na mira OK");
+    Note("v55: corpo na mira OK");
 }
 
 extern "C" void OnModLoad()
@@ -1388,7 +1404,7 @@ extern "C" void OnModLoad()
     logger->SetTag("FPS Teste");
     uintptr_t lib = aml->GetLib("libGTASA.so");
     void* h = aml->GetLibHandle("libGTASA.so");
-    if (!lib || !h) { Note("v54\1 libGTASA nao encontrada"); return; }
+    if (!lib || !h) { Note("v55: libGTASA nao encontrada"); return; }
 
     FindPlayerPed     = (FindPlayerPed_t)aml->GetSym(h, "_Z13FindPlayerPedi");
     FindPlayerVehicle = (FindPlayerVehicle_t)aml->GetSym(h, "_Z17FindPlayerVehicleib");
@@ -1401,18 +1417,18 @@ extern "C" void OnModLoad()
     if (!FindPlayerPed || !FindPlayerVehicle || !GetHier || !GetIndex || !Camera
         || *slot != lib + 0x4a68f5)
     {
-        Note("v54\1 NAO ativado (funcao ausente ou tabela diferente)");
-        aml->ShowToast(true, "FPS Teste v54\1 NAO ativado");
+        Note("v55: NAO ativado (funcao ausente ou tabela diferente)");
+        aml->ShowToast(true, "FPS Teste v55: NAO ativado");
         return;
     }
     Render_orig = (Render_t)*slot;
     aml->Unprot((uintptr_t)slot, sizeof(uintptr_t));
     *slot = (uintptr_t)&HookOf_Render;
-    Note("v54\1carregado: gancho OK");
+    Note("v55:carregado: gancho OK");
 
     GetStat = (GetStat_t)aml->GetSym(h, "_ZN6CStats12GetStatValueEt");
     if (!GetStat) GetStat = (GetStat_t)aml->GetSym(h, "_ZN6CStats12GetStatValueE6eStats");
-    Note(GetStat ? "v54\1 gordura e musculo OK" : "v54\1 gordura e musculo indisponiveis");
+    Note(GetStat ? "v55: gordura e musculo OK" : "v55: gordura e musculo indisponiveis");
 
     uintptr_t* slotProc = (uintptr_t*)(lib + 0x675614);
     if (*slotProc == lib + 0x3cd4d5)
@@ -1420,9 +1436,9 @@ extern "C" void OnModLoad()
         CamProc_orig = (CamProc_t)*slotProc;
         aml->Unprot((uintptr_t)slotProc, sizeof(uintptr_t));
         *slotProc = (uintptr_t)&HookOf_CamProc;
-        Note("v54\1 inclinacao do helicoptero OK");
+        Note("v55: inclinacao do helicoptero OK");
     }
-    else Note("v54\1 inclinacao NAO ativada (entrada diferente)");
+    else Note("v55: inclinacao NAO ativada (entrada diferente)");
 
     // entrada por onde o jogo prende a camera (conferida no log da v23)
     uintptr_t* slotCam = (uintptr_t*)(lib + 0x66ead8);
@@ -1434,12 +1450,13 @@ extern "C" void OnModLoad()
         char path[512];
         snprintf(path, sizeof(path), "%s/fpsajustes.txt", aml->GetAndroidDataPath());
         LerAjustes(path);
-        Note("v54\1 ajuste de camera OK");
+        Note("v55: ajuste de camera OK");
         OssoPos = (OssoPos_t)aml->GetSym(h, "_ZN4CPed15GetBonePositionER5RwV3djb");
     PegaInfo = (PegaInfo_t)aml->GetSym(h, "_ZN11CWeaponInfo13GetWeaponInfoE11eWeaponTypea");
-        if (!OssoPos) Note("v54\1 camera de moto NAO ativada (funcao ausente)");
+    PegaSkill = (PegaSkill_t)aml->GetSym(h, "_ZN4CPed14GetWeaponSkillE11eWeaponType");
+        if (!OssoPos) Note("v55: camera de moto NAO ativada (funcao ausente)");
     }
-    else Note("v54\1 ajuste de camera NAO ativado (entrada diferente)");
+    else Note("v55: ajuste de camera NAO ativado (entrada diferente)");
     AtivarPulo(h, lib);
     AtivarTiro(h, lib);
     AtivarLuneta(h, lib);
@@ -1449,6 +1466,6 @@ extern "C" void OnModLoad()
     BotaoEsq = (Botao_t)aml->GetSym(h, "_ZN4CPad11GetLookLeftEb");
     BotaoDir = (Botao_t)aml->GetSym(h, "_ZN4CPad12GetLookRightEb");
     PegarPad = (void* (*)(int))aml->GetSym(h, "_ZN4CPad6GetPadEi");
-    Note(Tocou ? "v54\1 olhar livre OK" : "v54\1 olhar livre NAO ativado");
-    aml->ShowToast(true, "FPS Teste v54\1 ativado");
+    Note(Tocou ? "v55: olhar livre OK" : "v55: olhar livre NAO ativado");
+    aml->ShowToast(true, "FPS Teste v55: ativado");
 }
