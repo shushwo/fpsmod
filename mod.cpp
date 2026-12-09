@@ -1,5 +1,4 @@
-
-      #include <mod/amlmod.h>
+#include <mod/amlmod.h>
 #include <mod/logger.h>
 #include <mod/config.h>
 #include <stdio.h>
@@ -1612,4 +1611,3 @@ extern "C" void OnModLoad()
     Note(Tocou ? "v59: olhar livre OK" : "v59: olhar livre NAO ativado");
     aml->ShowToast(true, "FPS Teste v59: ativado");
 }
-,
